@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { changes, glossed, useDict } from "./words.js";
+import { texts } from "./texts.js";
+import { changes, formText, glossed, useDict } from "./words.js";
 
 useDict(JSON.parse(readFileSync(new URL("../public/dict.json", import.meta.url))));
 const read = (text, own) => glossed(text, own).map(p => [p.text, p.key, p.meaning]);
@@ -15,6 +16,12 @@ test("a piece says what form its word is", () => {
   const from = text => glossed(text).map(p => p.from && [p.from.lemma, p.from.what.join(" ")]);
   assert.deepEqual(from("Quedamos mañana. Hablaba. Guapas"), [["quedar", "p1p i1p"], undefined, ["hablar", "m1s m3s"], ["guapo", "FP"]]);
   assert.deepEqual(from("Te echo de menos, quiero verte"), [undefined, ["echar de menos", "p1s"], ["querer", "p1s"], ["ver", "n"]]);
+});
+
+test("a form is told in words, also when the dictionary doesn't say which one it is", () => {
+  const told = text => formText(glossed(text)[0].from, texts("es"));
+  assert.equal(told("muchísimo"), "de mucho");
+  assert.equal(told("quedamos"), "de quedar: nosotros, presente o indefinido");
 });
 
 test("the everyday words are read as people mean them", () => {

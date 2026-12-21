@@ -141,6 +141,25 @@ export function glossed(text, own = new Map()) {
   return pieces;
 }
 
+// "von quedar: wir, Präsens oder Indefinido"; hablaba is "ich oder er/sie, Imperfecto". One form only where one is what
+// people say: "he" is haber, ich, Präsens, not also the imperative nobody uses.
+const INDICATIVE = "pimfc";
+export function formText({ lemma, what }, t) {
+  const plain = what.some(w => INDICATIVE.includes(w[0])) ? what.filter(w => !"stv".includes(w[0]))
+    : what.some(w => w[0] !== "v") ? what.filter(w => w[0] !== "v") : what;
+  const tenses = [];
+  for (const w of plain) {
+    const tense = w[0] === "F" || w[0] === "P" ? w : w[0], person = tense === w ? "" : w.slice(1);
+    const g = tenses.find(x => x.tense === tense) ?? tenses[tenses.push({ tense, persons: [] }) - 1];
+    if (person) g.persons.push(t.persons[person]);
+  }
+  if (!tenses.length) return `${t.of} ${lemma}`; // muchísimo: the dictionary only says it comes from mucho
+  const who = g => g.persons.join(` ${t.or} `), same = tenses.every(g => who(g) === who(tenses[0]));
+  const said = same ? [who(tenses[0]), tenses.map(g => t.forms[g.tense]).join(` ${t.or} `)].filter(Boolean).join(", ")
+    : tenses.slice(0, 2).map(g => [who(g), t.forms[g.tense]].filter(Boolean).join(", ")).join("; ");
+  return `${t.of} ${lemma}${said ? `: ${said}` : ""}`;
+}
+
 // two meanings are enough under a word
 const short = text => text.split(/[,;] /).slice(0, 2).join(", ");
 
