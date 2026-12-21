@@ -4,9 +4,10 @@ import { get, putMessages, set } from "./store.js";
 
 export const API = (import.meta.env.VITE_API ?? "") + "/api";
 export async function call(token, path, body, options) {
+  const file = body instanceof Uint8Array;
   const r = await fetch(API + path, {
-    method: body ? "POST" : "GET", body: body && JSON.stringify(body),
-    headers: { ...token && { Authorization: `Bearer ${token}` }, ...body && { "Content-Type": "application/json" } }, ...options,
+    method: body ? "POST" : "GET", body: file ? body : body && JSON.stringify(body),
+    headers: { ...token && { Authorization: `Bearer ${token}` }, ...body && { "Content-Type": file ? "application/octet-stream" : "application/json" } }, ...options,
   });
   if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error ?? "server"), { status: r.status });
   return options?.raw ? r : r.json();

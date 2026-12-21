@@ -1,6 +1,6 @@
 // Uns's server: a mailbox for two people. It keeps sealed messages in order and says when there is something new.
 // It never has a key: names, public keys and messages all arrive sealed (src/crypto.js). What it does know: who of the
-// two wrote, when, about how long the message is, and the phones' push addresses.
+// two wrote, when, about how long the message is, how big its photo or audio is, and the phones' push addresses.
 //
 //   node server/server.js      serves on 127.0.0.1:8790 (Caddy goes in front)
 //
@@ -31,9 +31,11 @@ CREATE TABLE IF NOT EXISTS messages (
   sender TEXT NOT NULL REFERENCES people,
   body TEXT NOT NULL,
   at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS files (                  -- the photo or audio of the message with the same id, sealed. It arrives before it
+  id TEXT PRIMARY KEY, sender TEXT NOT NULL REFERENCES people, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS subscriptions (endpoint TEXT PRIMARY KEY, role TEXT NOT NULL REFERENCES people, data TEXT NOT NULL);
 `;
-const DAY = 86_400_000, PAGE = 500, MAX_BODY = 100_000;
+const DAY = 86_400_000, PAGE = 500, MAX_BODY = 100_000, MAX_FILE = 16_000_000;
 const PUSH_MAX = 3000; // a push carries about 4 KB: a longer message goes without its text, and the app fetches it
 
 class Refused extends Error { constructor(status, code) { super(code); this.status = status; } }
@@ -46,6 +48,8 @@ export function uns({ db: file, setupCode = "", origins = [], vapid = null, push
   if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
+  // quiet: a word added to the dictionary, not a message. It reaches the other phone, but rings nothing and isn't unread.
+  if (!db.prepare("PRAGMA table_info(messages)").all().some(c => c.name === "quiet")) db.exec("ALTER TABLE messages ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0");
   const one = (sql, ...p) => db.prepare(sql).get(...p), all = (sql, ...p) => db.prepare(sql).all(...p), run = (sql, ...p) => db.prepare(sql).run(...p);
   const other = role => role === "a" ? "b" : "a";
 
@@ -69,7 +73,7 @@ export function uns({ db: file, setupCode = "", origins = [], vapid = null, push
   async function notify(m, role) {
     const p = one("SELECT delivered, read FROM people WHERE role = ?", role);
     if (!vapid || !p || p.delivered >= m.seq) return;
-    const unread = one("SELECT count(*) AS n FROM messages WHERE sender = ? AND seq > ?", m.sender, p.read).n;
+    const unread = one("SELECT count(*) AS n FROM messages WHERE sender = ? AND seq > ? AND NOT quiet", m.sender, p.read).n;
     const payload = JSON.stringify({ seq: m.seq, id: m.id, sender: m.sender, unread, body: m.body.length <= PUSH_MAX ? m.body : null });
     await Promise.all(all("SELECT endpoint, data FROM subscriptions WHERE role = ?", role).map(async s => {
       try { await send(JSON.parse(s.data), payload, { vapidDetails: vapid, TTL: 7 * 86_400, urgency: "high" }); }
@@ -115,15 +119,27 @@ export function uns({ db: file, setupCode = "", origins = [], vapid = null, push
     "POST /api/vault"(me, b) { run("UPDATE people SET vault = ? WHERE role = ?", text(b.vault, 4000), me); return {}; },
     "GET /api/messages": (me, b, q) => ({ messages: all("SELECT seq, id, sender, body, at FROM messages WHERE seq > ? ORDER BY seq LIMIT ?", number(Number(q.get("after") ?? 0)), PAGE), page: PAGE }),
     "POST /api/messages"(me, b) {
-      const id = text(b.id, 64), body = text(b.body, MAX_BODY);
-      if (run("INSERT INTO messages (id, sender, body, at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING", id, me, body, Date.now()).changes) {
+      const id = text(b.id, 64), body = text(b.body, MAX_BODY), quiet = b.quiet === true ? 1 : 0;
+      if (run("INSERT INTO messages (id, sender, body, at, quiet) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING", id, me, body, Date.now(), quiet).changes) {
         const m = one("SELECT * FROM messages WHERE id = ?", id);
         tell("message");
-        notifyLater(m);
+        if (!quiet) notifyLater(m);
       }
       const m = one("SELECT seq, sender, at FROM messages WHERE id = ?", id);
       if (m.sender !== me) throw new Refused(409, "taken");
       return { seq: m.seq, at: m.at };
+    },
+    "POST /api/files"(me, data, q) {
+      const id = text(q.get("id"), 64);
+      if (!data.length) throw new Refused(400, "bad-request");
+      run("INSERT INTO files (id, sender, data) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING", id, me, data);
+      if (one("SELECT sender FROM files WHERE id = ?", id).sender !== me) throw new Refused(409, "taken");
+      return {};
+    },
+    "GET /api/files"(me, b, q) {
+      const file = one("SELECT data FROM files WHERE id = ?", text(q.get("id"), 64));
+      if (!file) throw new Refused(404, "not-found");
+      return file.data;
     },
     "POST /api/marks"(me, b) { // they only move forward, and never past the last message
       const last = one("SELECT coalesce(max(seq), 0) AS n FROM messages").n;
@@ -139,15 +155,19 @@ export function uns({ db: file, setupCode = "", origins = [], vapid = null, push
     },
   };
 
-  async function read(req) {
+  async function bytes(req, max) {
     let size = 0;
     const parts = [];
     for await (const part of req) {
-      if ((size += part.length) > MAX_BODY * 1.1) throw new Refused(413, "too-large");
+      if ((size += part.length) > max) throw new Refused(413, "too-large");
       parts.push(part);
     }
-    if (!size) return {};
-    try { const b = JSON.parse(Buffer.concat(parts)); if (b && typeof b === "object") return b; } catch { /* below */ }
+    return Buffer.concat(parts);
+  }
+  async function read(req) {
+    const sent = await bytes(req, MAX_BODY * 1.1);
+    if (!sent.length) return {};
+    try { const b = JSON.parse(sent); if (b && typeof b === "object") return b; } catch { /* below */ }
     throw new Refused(400, "bad-request");
   }
 
@@ -156,7 +176,11 @@ export function uns({ db: file, setupCode = "", origins = [], vapid = null, push
     if (origins.includes(req.headers.origin)) res.setHeader("Access-Control-Allow-Origin", req.headers.origin);
     res.setHeader("Vary", "Origin");
     res.setHeader("Cache-Control", "no-store");
-    const answer = (status, body) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
+    const answer = (status, body) => {
+      const file = body instanceof Uint8Array;
+      res.writeHead(status, { "Content-Type": file ? "application/octet-stream" : "application/json" });
+      res.end(file ? body : JSON.stringify(body));
+    };
     try {
       if (req.method === "OPTIONS") {
         res.writeHead(204, { "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "86400" });
@@ -176,7 +200,8 @@ export function uns({ db: file, setupCode = "", origins = [], vapid = null, push
         return res.on("close", () => { streams.delete(s); if (![...streams].some(x => x.role === me)) tell("presence", { here: false }, other(me)); });
       }
       if (!Object.hasOwn(mine, route)) throw new Refused(404, "not-found");
-      return answer(200, mine[route](me, req.method === "POST" ? await read(req) : {}, url.searchParams));
+      const body = route === "POST /api/files" ? await bytes(req, MAX_FILE) : req.method === "POST" ? await read(req) : {};
+      return answer(200, mine[route](me, body, url.searchParams));
     } catch (e) {
       if (!(e instanceof Refused)) console.error(route, e);
       if (!res.headersSent) answer(e.status ?? 500, { error: e instanceof Refused ? e.message : "server" });

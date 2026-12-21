@@ -35,6 +35,13 @@ export function open(key, sealed, about) { // throws when the key, "about" or a 
   return JSON.parse(new TextDecoder().decode(text));
 }
 
+// the same for a photo or an audio: bytes in, bytes out
+export function sealBytes(key, bytes, about) {
+  const nonce = randomBytes(24);
+  return concatBytes(nonce, xchacha20poly1305(key, nonce, utf8ToBytes(about)).encrypt(bytes));
+}
+export const openBytes = (key, sealed, about) => xchacha20poly1305(key, sealed.subarray(0, 24), utf8ToBytes(about)).decrypt(sealed.subarray(24));
+
 // ---- who I am: everything comes from 16 random bytes, written down as 12 words
 export const newEntropy = () => bytesToHex(randomBytes(16));
 export const toWords = (entropy, lang) => entropyToMnemonic(hexToBytes(entropy), lang === "es" ? spanish : english);
@@ -66,3 +73,4 @@ export function messageKey(me, peerPub) {
   return derive(x25519.getSharedSecret(me.secret, hexToBytes(peerPub)), "messages", salt);
 }
 export const aboutMessage = (sender, id) => `message ${sender} ${id}`;
+export const aboutFile = (sender, id) => `file ${sender} ${id}`;

@@ -30,6 +30,10 @@ export default function Settings({ me, t, close }) {
           {words && <WordList me={me} />}
           <button className="btn" onClick={() => setWords(!words)}>{words ? t.hideWords : t.showWords}</button>
         </section>
+        <section>
+          <h3>{t.dictTitle}</h3>
+          <p>{t.dictSource}</p>
+        </section>
       </div>
     </dialog>
   );

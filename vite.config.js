@@ -19,7 +19,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
         srcDir: "src",
         filename: "sw.js",
         registerType: "autoUpdate",
-        injectManifest: { globPatterns: ["**/*.{js,css,html,woff2,png}"] },
+        injectManifest: { globPatterns: ["**/*.{js,css,html,woff2,png,json}"], maximumFileSizeToCacheInBytes: 12_000_000 }, // the dictionary too
         manifest: {
           name: "Uns",
           short_name: "Uns",

@@ -5,8 +5,11 @@ able to read them.
 
 - `src/crypto.js`: how messages are sealed, and what the 12 words and the invite are for
 - `src/talk.js`, `src/api.js`, `src/store.js`: the conversation, kept whole on the phone and sent when there's internet
+- `src/media.js`, `src/Media.jsx`: photos (made smaller, without their location) and voice messages
 - `src/sw.js`: opens without internet, and shows the notifications (the message is opened on the phone)
 - `server/server.js`: the mailbox (Node, SQLite, web push)
+- `src/words.js`: what each word of a message means, from `public/dict.json` (on the phone, never online) and their own words
+- `dict/build.py`: builds `public/dict.json` from Wiktionary; how to run it and the sources are at its top
 
     npm install
     SETUP_CODE=prueba npm run server      # 127.0.0.1:8790, data in ./data

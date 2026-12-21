@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { uns } from "./server.js";
 
@@ -92,6 +97,30 @@ test("a phone that is away gets a push; one that takes the message by itself doe
   await reader.cancel();
 });
 
+test("a word for the dictionary reaches the other phone without ringing, and doesn't count as unread", async t => {
+  const { call, pushed } = await paired(t);
+  await call("B", "/api/push", { endpoint: "https://push/b", keys: {} });
+  await call("A", "/api/messages", { id: "w1", body: "palabra", quiet: true });
+  await wait(30);
+  assert.equal(pushed.length, 0);
+  assert.deepEqual((await call("B", "/api/messages?after=0")).messages.map(m => m.id), ["w1"]);
+  await call("A", "/api/messages", { id: "m1", body: "hola" });
+  await wait(30);
+  assert.deepEqual(pushed.map(p => [p.id, p.unread]), [["m1", 1]]);
+});
+
+test("a database from before quiet words keeps its messages", async t => {
+  const file = join(mkdtempSync(join(tmpdir(), "uns-")), "old.db"), old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE people (role TEXT PRIMARY KEY, login TEXT NOT NULL UNIQUE, card TEXT, vault TEXT, delivered INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, sender TEXT NOT NULL REFERENCES people, body TEXT NOT NULL, at INTEGER NOT NULL);
+    INSERT INTO people (role, login) VALUES ('a', '${createHash("sha256").update("A").digest("hex")}');
+    INSERT INTO messages (id, sender, body, at) VALUES ('m1', 'a', 'antes', 1);`);
+  old.close();
+  const { call } = await start(t, { db: file });
+  assert.deepEqual((await call("A", "/api/messages?after=0")).messages.map(m => m.body), ["antes"]);
+  assert.equal((await call("A", "/api/messages", { id: "w1", body: "x", quiet: true })).seq, 2);
+});
+
 test("a push address that is gone is forgotten", async t => {
   let tries = 0;
   const { call } = await paired(t, { send: async () => { tries++; throw Object.assign(new Error("gone"), { statusCode: 410 }); } });
@@ -101,4 +130,19 @@ test("a push address that is gone is forgotten", async t => {
   await call("A", "/api/messages", { id: "m2", body: "dos" });
   await wait(30);
   assert.equal(tries, 1);
+});
+
+test("a photo or audio comes back byte for byte, only to the two of them, and can't be replaced", async t => {
+  const { base, call } = await paired(t);
+  const put = (token, id, body) => fetch(`${base}/api/files?id=${id}`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
+  const fetched = token => fetch(`${base}/api/files?id=f1`, { headers: { Authorization: `Bearer ${token}` } });
+  const bytes = Uint8Array.from({ length: 300_000 }, (_, i) => i * 7); // more than a message may weigh
+  assert.equal((await put("A", "f1", bytes)).status, 200);
+  assert.equal((await put("A", "f1", bytes)).status, 200); // the answer got lost: once more
+  assert.equal((await put("B", "f1", new Uint8Array(3))).status, 409);
+  assert.deepEqual(new Uint8Array(await (await fetched("B")).arrayBuffer()), bytes);
+  assert.equal((await fetched("X")).status, 401);
+  assert.equal((await put("X", "f2", bytes)).status, 401);
+  assert.equal((await put("A", "f3", new Uint8Array(0))).status, 400);
+  assert.equal((await call("B", "/api/files?id=nope")).status, 404);
 });

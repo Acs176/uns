@@ -23,7 +23,11 @@ self.addEventListener("push", e => e.waitUntil((async () => {
     me = await get("me");
     keys = keysOf(me);
     title = me.peer.name + (unread > 1 ? ` (${unread})` : "");
-    if (m.body && await get("preview") !== false) body = open(keys.key, m.body, aboutMessage(m.sender, m.id)).text;
+    if (m.body && await get("preview") !== false) {
+      const c = open(keys.key, m.body, aboutMessage(m.sender, m.id));
+      const t = texts(me.lang);
+      body = c.kind === "fix" ? `${t.fixPush}: ${c.text}` : c.kind === "photo" ? t.photo : c.kind === "audio" ? t.audio : c.text;
+    }
   } catch (err) { console.error("push", err); }
   await self.registration.showNotification(title, {
     body: body ?? texts(me?.lang).newMessage, tag: "message", renotify: true, icon: "icon-192.png", badge: "badge.png",

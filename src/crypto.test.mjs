@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aboutMessage, fromWords, identity, inviteKeys, messageKey, newEntropy, newInvite, open, readInvite, seal, showInvite, toWords, unb64, b64 } from "./crypto.js";
+import { aboutFile, aboutMessage, fromWords, identity, inviteKeys, messageKey, newEntropy, newInvite, open, openBytes, readInvite, seal, sealBytes, showInvite, toWords, unb64, b64 } from "./crypto.js";
 
 const pair = () => { const a = identity(newEntropy()), b = identity(newEntropy()); return [a, b]; };
 
@@ -45,4 +45,14 @@ test("an invite can be read out loud and typed back", () => {
   assert.equal(readInvite("0".repeat(19)), null);
   assert.equal(readInvite("O".repeat(20)), "0".repeat(20));
   assert.notEqual(inviteKeys(code).id, inviteKeys(newInvite()).id);
+});
+
+test("a file opens only untouched, from its sender and under its message", () => {
+  const [a, b] = pair(), key = messageKey(a, b.pub), bytes = Uint8Array.from({ length: 70_000 }, (_, i) => i);
+  const sealed = sealBytes(key, bytes, aboutFile("a", "1"));
+  assert.deepEqual(openBytes(messageKey(b, a.pub), sealed, aboutFile("a", "1")), bytes);
+  assert.throws(() => openBytes(key, sealed, aboutFile("a", "2")));
+  assert.throws(() => openBytes(key, sealed, aboutFile("b", "1")));
+  sealed[40] ^= 1;
+  assert.throws(() => openBytes(key, sealed, aboutFile("a", "1")));
 });

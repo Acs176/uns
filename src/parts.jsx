@@ -4,7 +4,12 @@ const Icon = ({ d, size = 24, w = 1.8 }) => (
 export const Up = () => <Icon d="M12 19V5M6 11l6-6 6 6" w={2.1} />;
 export const Down = () => <Icon d="M12 5v14M6 13l6 6 6-6" size={20} />;
 export const Back = () => <Icon d="M15 5l-7 7 7 7" />;
+export const Pencil = () => <Icon d="M4 20h4L19 9a2.800 2.800 0 0 0-4-4L4 16zM13.500 6.500l4 4" size={18} />;
 export const Close = () => <Icon d="M7 7l10 10M17 7L7 17" size={22} />;
+export const Picture = () => <Icon d="M6.500 4.500h11a2.500 2.500 0 0 1 2.500 2.500v10a2.500 2.500 0 0 1-2.500 2.500h-11A2.500 2.500 0 0 1 4 17V7a2.500 2.500 0 0 1 2.500-2.500zM4.500 17l4.500-4.500 3.500 3.500 2.500-2.500 4.500 4M15 9h.01" w={1.6} />;
+export const Mic = () => <Icon d="M12 4a2.800 2.800 0 0 1 2.800 2.800v4.400a2.800 2.800 0 0 1-5.600 0V6.800A2.800 2.800 0 0 1 12 4zM6 11.500a6 6 0 0 0 12 0M12 17.500V20.500" w={1.9} />;
+export const Play = () => <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true"><path d="M8.500 6v12l9.500-6z" /></svg>;
+export const Pause = () => <Icon d="M9 6.500v11M15 6.500v11" size={22} w={3.2} />;
 export const Bell = () => <Icon d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15zM10 20.500h4" size={22} w={1.6} />;
 export const Clock = ({ label }) => <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" role="img" aria-label={label}><circle cx="6" cy="6" r="4.800" /><path d="M6 3.500V6l1.700 1" /></svg>;
 export const Ticks = ({ two, label }) => (

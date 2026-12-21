@@ -2,8 +2,8 @@
 // first and sent after; whatever fails is tried again when there's internet or the app comes back.
 import { useSyncExternalStore } from "react";
 import { call, keysOf, pull } from "./api.js";
-import { aboutMessage, fromWords, identity, inviteKeys, newEntropy, newInvite, open, seal } from "./crypto.js";
-import { allMessages, get, putMessages, set } from "./store.js";
+import { aboutFile, aboutMessage, fromWords, identity, inviteKeys, newEntropy, newInvite, open, openBytes, seal, sealBytes } from "./crypto.js";
+import { allMessages, get, getFile, putFile, putMessages, set } from "./store.js";
 import { deviceLang } from "./texts.js";
 
 let state = { ready: false, me: null, messages: [], marks: {}, online: false, here: false, typing: false, alerts: false };
@@ -89,8 +89,17 @@ export async function restore(words) {
 export const wordsKept = () => setMe({ wordsKept: true });
 
 // ---------- sending ----------
-export async function send(text) {
-  const m = { id: crypto.randomUUID(), mine: true, seq: null, at: Date.now(), text };
+// Besides messages, the two of them send corrections (kind "fix") and words for their dictionary (kind "word", quiet: it
+// rings nothing). All go the same way, sealed, so the server can't tell them apart. The bytes of a photo or an audio go
+// before their message, on their own: when the message arrives, they are already there to fetch.
+export const send = text => post({ text });
+export const sendFix = (of, text) => post({ kind: "fix", of, text });
+export const sendWord = (es, de) => post({ kind: "word", es, de }, true);
+export const sendPhoto = ({ bytes, w, h }) => post({ kind: "photo", w, h }, false, bytes);
+export const sendAudio = ({ bytes, type, secs, peaks }) => post({ kind: "audio", type, secs, peaks }, false, bytes);
+async function post(content, quiet = false, file) {
+  const m = { id: crypto.randomUUID(), mine: true, seq: null, at: Date.now(), ...quiet && { quiet }, ...content };
+  if (file) await putFile(m.id, file);
   await putMessages([m]); // on the phone before anything else
   merge([m]);
   told = 0; // what's typed next is news again
@@ -103,13 +112,28 @@ async function flush() {
   flushing = true;
   try {
     for (let m; (m = state.messages.find(x => x.seq === null));) {
-      const { id, at, text } = m;
-      const { seq } = await call(keys.token, "/messages", { id, body: seal(keys.key, { text, at }, aboutMessage(keys.role, id)) });
+      const { id, mine, seq: _, quiet, ...content } = m;
+      const file = hasFile(m) && await getFile(id);
+      if (file) await call(keys.token, `/files?id=${id}`, sealBytes(keys.key, file, aboutFile(keys.role, id)));
+      const { seq } = await call(keys.token, "/messages", { id, body: seal(keys.key, content, aboutMessage(keys.role, id)), ...quiet && { quiet } });
       await putMessages([{ ...m, seq }]);
       merge([{ ...m, seq }]);
     }
   } catch { /* they wait for the next try */ }
   flushing = false;
+}
+
+// the photo or audio of a message: from the phone, or from the server the first time
+export const hasFile = m => m.kind === "photo" || m.kind === "audio";
+export async function fileOf(m) {
+  let bytes = await getFile(m.id);
+  if (!bytes) {
+    const r = await call(keys.token, `/files?id=${m.id}`, undefined, { raw: true });
+    const sender = m.mine ? keys.role : keys.role === "a" ? "b" : "a";
+    bytes = openBytes(keys.key, new Uint8Array(await r.arrayBuffer()), aboutFile(sender, m.id));
+    await putFile(m.id, bytes);
+  }
+  return new Blob([bytes], { type: m.kind === "photo" ? "image/jpeg" : m.type });
 }
 
 let told = 0;
@@ -125,8 +149,7 @@ async function receive() { // one at a time; asked for meanwhile, it goes once m
   if (!keys?.key) return;
   if (pulling) { again = true; return pulling; }
   pulling = (async () => {
-    do { again = false; merge(await pull(keys)); } while (again);
-    await markRead();
+    do { again = false; merge(await pull(keys)); await markRead(); } while (again); // one may come in while marking the last
   })().finally(() => { pulling = null; });
   return pulling;
 }
@@ -147,6 +170,7 @@ let line = null, retry = 0, retryTimer, typingTimer;
 async function arrive() {
   if (document.hidden || !keys) return;
   clearNotifications().catch(() => {});
+  navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); // a new version, if there is one
   merge(await allMessages()); // what the service worker took while the app was away
   connect();
 }
