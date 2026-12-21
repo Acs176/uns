@@ -1,0 +1,3 @@
+uns.51-170-52-105.sslip.io {
+	reverse_proxy 127.0.0.1:8790
+}
