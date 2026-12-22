@@ -97,6 +97,25 @@ const meaning = (keys, own) => {
   return null;
 };
 
+// Their own words, from the messages that brought them; one without German takes a word away. "as" is the word as it was in
+// the message, when what they wrote for it is another ("xurrar" for "xurra"). With its article, a word the dictionary
+// doesn't have counts without it too; one it has stays as it was ("los dos" is not every "dos").
+export const wordKey = es => (es.toLowerCase().match(WORD) ?? []).join(" ");
+export function ownWords(sent) {
+  const own = new Map();
+  for (const { es, de, as } of sent) {
+    const key = wordKey(es), bare = key.match(/^(?:el|la|los|las|un|una|unos|unas) (\S+)$/)?.[1];
+    for (const k of [key, bare && !(dict && meaning(lemmas(bare), new Map())) && bare, as]) if (k) de ? own.set(k, de) : own.delete(k);
+  }
+  return own;
+}
+// what to send so that the piece tapped in "text", which had no meaning, gets this one
+export function asWritten(text, piece, es, de, own) {
+  if (piece.meaning) return undefined;
+  const now = glossed(text, new Map([...own, ...ownWords([{ es, de }])])).find(p => p.start <= piece.start && piece.end <= p.end);
+  return now?.own ? undefined : piece.key;
+}
+
 // the message in pieces: { text, start, end, key, meaning, lang, own }, a piece being one word or one expression. Each piece
 // takes the punctuation after it, and the first one what comes before it ("¿Quedamos").
 const WORD = /[\p{L}\p{M}]+/gu;

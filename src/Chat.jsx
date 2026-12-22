@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AudioBody, PhotoBody, RecordTray, Viewer } from "./Media.jsx";
+import { onlyEmoji, signs } from "./emoji.js";
+import { MessageMenu, Panel } from "./Emoji.jsx";
+import { AudioBody, PhotoBody, RecordTray, StickerBody, Viewer } from "./Media.jsx";
 import { shrink } from "./media.js";
-import { Bell, Clock, Close, Down, Mic, Orb, Pencil, Picture, Ticks, Up } from "./parts.jsx";
+import { Bell, Clock, Close, Down, Mic, Orb, Pencil, Picture, Reply, Smile, Ticks, Up } from "./parts.jsx";
 import Settings from "./Settings.jsx";
-import { canNotify, hasFile, notifyMe, send, sendFix, sendPhoto, typing, useTalk } from "./talk.js";
+import { canNotify, isMedia, notifyMe, send, sendFix, sendPhoto, sendSticker, typing, useTalk } from "./talk.js";
 import { errorText, texts } from "./texts.js";
 import WordSheet from "./WordSheet.jsx";
-import { changes, dictReady, formText, glossed, loadDict } from "./words.js";
+import { changes, dictReady, formText, glossed, loadDict, ownWords } from "./words.js";
 
 const other = role => role === "a" ? "b" : "a";
 const dayOf = at => new Date(at).toDateString();
@@ -82,25 +84,85 @@ function Time({ m, theirs, t }) {
   );
 }
 
-const MediaBubble = ({ m, first, last, theirs, t, dim, view }) => (
-  <div className={`bubble ${m.kind} ${m.mine ? "mine" : "his"} ${first ? "first" : ""} ${last ? "last" : ""} ${dim ? "dim" : ""}`}>
-    {m.kind === "photo" ? <PhotoBody m={m} t={t} view={view} /> : <AudioBody m={m} t={t} />}
+// what a message is, in one line
+const inShort = (m, fix, t) => m.kind ? t[m.kind] : m.broken ? t.unreadable : fix?.text ?? m.text;
+
+const Quote = ({ m, fix, name, t, onClick }) => (
+  <button type="button" className={`quote ${m.mine ? "me" : ""}`} onClick={e => { e.stopPropagation(); onClick(); }}><strong>{name}</strong><span>{inShort(m, fix, t)}</span></button>
+);
+
+// One message with what goes with it. A drag to the right answers it; holding it (or a right click) opens its menu.
+function Line({ m, off, hold, reply, reactions, t, children }) {
+  const touch = useRef(null);
+  const rest = s => { clearTimeout(s.timer); s.el.style.removeProperty("--pull"); delete s.el.dataset.pull; };
+  const over = answer => {
+    const s = touch.current;
+    if (!s) return;
+    rest(s);
+    if (answer && s.pull >= 48) reply(m);
+    setTimeout(() => { if (touch.current === s) touch.current = null; }, 300); // the click that follows is still part of it
+  };
+  const on = off || m.broken ? {} : {
+    onPointerDown: e => {
+      if (e.pointerType === "mouse" || !e.isPrimary || e.target.closest("input")) return;
+      const s = touch.current = { el: e.currentTarget, x: e.clientX, y: e.clientY, pull: 0 };
+      s.timer = setTimeout(() => { s.done = true; navigator.vibrate?.(12); hold(m, s.el.querySelector(".bubble")); }, 420);
+    },
+    onPointerMove: e => {
+      const s = touch.current;
+      if (!s || s.done) return;
+      const dx = e.clientX - s.x, dy = e.clientY - s.y;
+      if (!s.pulling) {
+        if (Math.hypot(dx, dy) < 10) return;
+        clearTimeout(s.timer);
+        if (dx < 1.5 * Math.abs(dy)) { touch.current = null; return; }
+        s.pulling = true;
+      }
+      s.pull = Math.max(0, Math.min(72, dx - 10));
+      s.el.style.setProperty("--pull", `${s.pull}px`);
+      s.el.dataset.pull = s.pull >= 48 ? "ready" : "some";
+    },
+    onPointerUp: () => over(true),
+    onPointerCancel: () => over(false),
+    onClickCapture: e => { if (touch.current?.done || touch.current?.pulling) { e.stopPropagation(); e.preventDefault(); } },
+    onContextMenu: e => {
+      if (e.target.closest("a, input")) return;
+      e.preventDefault();
+      if (!touch.current?.done) hold(m, e.currentTarget.querySelector(".bubble"));
+      if (touch.current) { clearTimeout(touch.current.timer); touch.current.done = true; }
+    },
+  };
+  const given = [reactions?.his, reactions?.mine].filter(Boolean);
+  return (
+    <div className={`line ${m.mine ? "mine" : "his"}`} data-id={m.id} {...on}>
+      <span className="pulled" aria-hidden="true"><Reply /></span>
+      {children}
+      {given.length > 0 && <button type="button" className="given" aria-label={`${t.reactions}: ${given.join(" ")}`} disabled={off} onClick={e => hold(m, e.currentTarget.parentElement.querySelector(".bubble"))}>{given.map((e, i) => <span key={i}>{e}</span>)}</button>}
+    </div>
+  );
+}
+
+const MediaBubble = ({ m, first, last, theirs, t, dim, quote, view }) => (
+  <div className={`bubble ${m.kind} ${m.kind === "sticker" ? "plain" : ""} ${m.mine ? "mine" : "his"} ${first ? "first" : ""} ${last ? "last" : ""} ${dim ? "dim" : ""}`}>
+    {quote}
+    {m.kind === "photo" ? <PhotoBody m={m} t={t} view={view} /> : m.kind === "audio" ? <AudioBody m={m} t={t} /> : <StickerBody m={m} t={t} />}
     <Time m={m} theirs={theirs} t={t} />
   </div>
 );
 
-function Bubble({ m, fix, first, last, theirs, me, t, open, toggle, pieces, at, pick, fixing, draft, dim }) {
+function Bubble({ m, fix, first, last, theirs, me, t, open, toggle, pieces, at, pick, fixing, draft, dim, quote }) {
   const shown = fix?.text ?? m.text, time = <Time m={m} theirs={theirs} t={t} />;
+  const opens = !m.broken && !fixing && /\p{L}/u.test(shown), big = !m.broken && !quote && onlyEmoji(shown); // nothing to translate in "😂" or "18:30"
   const body = m.broken ? <em>{t.unreadable}</em>
     : fixing ? <span lang="es" className="changes"><Changes from={m.text} to={draft} /></span>
     : open && pieces ? <span lang="es" className="marked"><Marked text={shown} pieces={pieces} at={at} pick={pick} /></span>
     : fix ? <span lang="es" className="changes"><Changes from={m.text} to={fix.text} /></span>
     : <span lang="es"><Text>{m.text}</Text></span>;
-  const cls = `bubble ${m.mine ? "mine" : "his"} ${first ? "first" : ""} ${last ? "last" : ""} ${open || fixing ? "open" : ""} ${fix && !fixing ? "fixed" : ""} ${dim ? "dim" : ""}`;
+  const cls = `bubble ${m.mine ? "mine" : "his"} ${first ? "first" : ""} ${last ? "last" : ""} ${open || fixing ? "open" : ""} ${fix && !fixing ? "fixed" : ""} ${dim ? "dim" : ""} ${big ? "plain big" : ""}`;
   return (
-    <div className={cls} data-id={m.id} role={m.broken || fixing ? undefined : "button"} tabIndex={m.broken || fixing ? undefined : 0} aria-expanded={m.broken || fixing ? undefined : open}
-      onClick={m.broken || fixing ? undefined : toggle} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}>
-      <div className="inner">{body}{time}</div>
+    <div className={cls} role={opens ? "button" : undefined} tabIndex={opens ? 0 : undefined} aria-expanded={opens ? open : undefined}
+      onClick={opens ? toggle : undefined} onKeyDown={e => { if (opens && e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}>
+      <div className="inner">{quote}{body}{time}</div>
       {fix && !fixing && (
         <p className="by"><Orb role={fix.mine ? me.role : other(me.role)} size={20} /><span>{fix.mine ? t.fixedByMe : t.fixedByPeer(me.peer.name)}</span><span className="at">{clock(fix.at, t)}</span></p>
       )}
@@ -131,8 +193,9 @@ function FixTray({ m, fix, draft, setDraft, done, t, name }) {
 
 const finePointer = matchMedia("(pointer: fine)").matches;
 // photos wait above the text until they are sent; with nothing written, the key records
-function Composer({ t, photos, setPhotos }) {
-  const [text, setText] = useState(() => localStorage.getItem("uns-draft") ?? ""), box = useRef(), files = useRef();
+function Composer({ t, photos, setPhotos, stickers, reply, setReply, quoted, box }) {
+  const [text, setText] = useState(() => localStorage.getItem("uns-draft") ?? ""), files = useRef(), caret = useRef(null);
+  const [panel, setPanel] = useState(false);
   const [recording, setRecording] = useState(false), [error, setError] = useState(""), [opening, setOpening] = useState(false);
   const pick = async e => {
     const chosen = [...e.target.files];
@@ -160,13 +223,24 @@ function Composer({ t, photos, setPhotos }) {
     setText("");
     setPhotos([]);
     setError("");
-    if (said) box.current.focus();
-    for (const photo of photos) { URL.revokeObjectURL(photo.url); await sendPhoto(photo); }
-    if (said) send(said);
+    setReply(null);
+    caret.current = null;
+    if (said && !panel) box.current.focus();
+    let re = reply?.id; // the first thing sent is the answer
+    for (const photo of photos) { URL.revokeObjectURL(photo.url); await sendPhoto(photo, re); re = undefined; }
+    if (said) send(said, re);
   };
-  if (recording) return <RecordTray t={t} done={problem => { setRecording(false); setError(problem ?? ""); }} />;
+  // from the panel, where the cursor was; the phone's keyboard stays closed
+  const type = emoji => { const at = caret.current ?? text.length; setText(text.slice(0, at) + emoji + text.slice(at)); caret.current = at + emoji.length; typing(); };
+  const erase = () => { const at = caret.current ?? text.length, before = signs(text.slice(0, at)).slice(0, -1).join(""); setText(before + text.slice(at)); caret.current = before.length; };
+  const answer = quoted && (
+    <div className="answer">{quoted}<button type="button" className="icon" onClick={() => setReply(null)} aria-label={t.noReply}><Close /></button></div>
+  );
+  if (recording) return <>{answer}<RecordTray t={t} re={reply?.id} done={(problem, sent) => { setRecording(false); setError(problem ?? ""); if (sent) setReply(null); }} /></>;
   return (
+    <>
     <form className="tray compose" onSubmit={submit}>
+      {answer}
       {error && <p className="problem" role="alert">{error}</p>}
       {photos.length > 0 && (
         <div className="picked">{photos.map(p => (
@@ -175,13 +249,19 @@ function Composer({ t, photos, setPhotos }) {
       )}
       <input ref={files} type="file" accept="image/*" multiple hidden onChange={pick} />
       <button type="button" className="icon" onClick={() => files.current.click()} aria-label={t.addPhotos}><Picture /></button>
+      <div className="field">
       <textarea ref={box} rows="1" value={text} placeholder={t.message} aria-label={t.message} maxLength="8000"
-        onChange={e => { setText(e.target.value); typing(); }}
+        onChange={e => { setText(e.target.value); caret.current = e.target.selectionStart; typing(); }}
+        onSelect={e => { caret.current = e.target.selectionStart; }} onFocus={() => setPanel(false)}
         onKeyDown={e => { if (finePointer && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e); }} />
+      <button type="button" className="icon" aria-label={panel ? t.keyboard : t.openPanel} aria-pressed={panel} onClick={() => { setPanel(!panel); if (panel) box.current.focus(); else box.current.blur(); }}><Smile /></button>
+      </div>
       {nothing && !opening
         ? <button key="mic" type="button" className="key" aria-label={t.record} onClick={() => { setError(""); setRecording(true); }}><Mic /></button>
         : <button key="send" className="key" aria-label={t.send} disabled={opening} onPointerDown={e => e.preventDefault() /* the keyboard stays */}><Up /></button>}
     </form>
+    {panel && <Panel t={t} stickers={stickers} type={type} erase={erase} sendSticker={s => { sendSticker(s, reply?.id); setReply(null); }} />}
+    </>
   );
 }
 
@@ -201,14 +281,24 @@ export default function Chat() {
   const { me, messages: all, marks, online, here, typing: writing } = useTalk();
   const t = texts(me.lang), list = useRef(), stuck = useRef(true);
   const [far, setFar] = useState(false), [settings, setSettings] = useState(false);
-  const [open, setOpen] = useState(null), [at, setAt] = useState(0), [picked, setPicked] = useState(null), [fixing, setFixing] = useState(null), [draft, setDraft] = useState("");
-  const [photos, setPhotos] = useState([]), [viewing, setViewing] = useState(null);
-  // the conversation, the latest correction of each message, and their own words (an empty one takes a word away)
-  const messages = all.filter(m => !m.kind || hasFile(m)), fixes = new Map(), own = new Map();
+  const [open, setOpen] = useState(null), [at, setAt] = useState(-1), [picked, setPicked] = useState(null), [fixing, setFixing] = useState(null), [draft, setDraft] = useState("");
+  const [photos, setPhotos] = useState([]), [viewing, setViewing] = useState(null), [menu, setMenu] = useState(null), [reply, setReply] = useState(null), box = useRef();
+  // the conversation, the latest correction and reactions of each message, their own words and their stickers, newest first
+  const messages = all.filter(m => !m.kind || isMedia(m)), byId = new Map(messages.map(m => [m.id, m])), fixes = new Map(), reactions = new Map(), stock = new Map();
   for (const m of all) {
-    if (m.kind === "fix" && !m.broken) fixes.set(m.of, m);
-    if (m.kind === "word" && !m.broken) m.de ? own.set(m.es, m.de) : own.delete(m.es);
+    if (m.kind === "fix") fixes.set(m.of, m);
+    if (m.kind === "react") reactions.set(m.of, { ...reactions.get(m.of), [m.mine ? "mine" : "his"]: m.emoji });
+    if (m.kind === "stock") stock.set(m.id, m);
+    if (m.kind === "unstock") stock.delete(m.of);
   }
+  const own = ownWords(all.filter(m => m.kind === "word")), stickers = [...stock.values()].reverse();
+  const quoteOf = (m, onClick) => m && <Quote m={m} fix={fixes.get(m.id)} name={m.mine ? t.you : me.peer.name} t={t} onClick={onClick} />;
+  const answerTo = m => { setReply(m); setOpen(null); box.current?.focus(); };
+  const jump = id => {
+    const el = list.current.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    el?.scrollIntoView({ block: "center" });
+    el?.querySelector(".bubble").animate([{ filter: "brightness(1.7)" }, { filter: "none" }], { duration: 1100, easing: "ease-out" });
+  };
   const canFix = me.lang === "es"; // the one whose language it is corrects the other
   useEffect(() => { // the dictionary is ready before the first tap
     const later = setTimeout(() => loadDict().catch(() => {}), 2500);
@@ -220,7 +310,8 @@ export default function Chat() {
   const opened = messages.find(m => m.id === open), openText = opened && (fixes.get(opened.id)?.text ?? opened.text);
   const pieces = opened && dictReady() ? glossed(openText, own) : null;
   const toggle = m => { setOpen(open === m.id ? null : m.id); setAt(-1); };
-  const shownAt = pieces && (at >= 0 ? at : Math.max(0, pieces.findIndex(p => p.meaning)));
+  // "at" is a place in the text, not a number of piece: an expression just added makes one piece of two
+  const shownAt = pieces && Math.max(0, pieces.findIndex(p => at >= 0 ? at < p.end : p.meaning));
   const startFix = m => { setDraft(fixes.get(m.id)?.text ?? m.text); setFixing(m); setOpen(null); };
   // what is being opened or corrected stays in sight, also when the keyboard comes up
   const focus = useRef(null);
@@ -239,6 +330,7 @@ export default function Chat() {
   // new messages show themselves, unless one is reading further up; one's own always do
   const lastId = messages.at(-1)?.id, lastMine = messages.at(-1)?.mine;
   useLayoutEffect(() => { if (stuck.current || lastMine) down("instant"); }, [lastId]);
+  useLayoutEffect(() => { if (stuck.current && !focus.current) down("instant"); }, [all.length]); // a reaction under the last one
   useEffect(() => { // the keyboard opens, the composer grows
     const watch = new ResizeObserver(() => { if (focus.current) show(); else if (stuck.current) down("instant"); });
     watch.observe(list.current);
@@ -266,13 +358,14 @@ export default function Chat() {
             const before = messages[i - 1], after = messages[i + 1], newDay = !before || dayOf(before.at) !== dayOf(m.at);
             const isOpen = open === m.id;
             const place = { m, t, theirs: marks[other(me.role)], first: newDay || before.mine !== m.mine, last: !after || after.mine !== m.mine || dayOf(after.at) !== dayOf(m.at),
-              dim: fixing && fixing.id !== m.id };
+              dim: fixing && fixing.id !== m.id, quote: quoteOf(byId.get(m.re), () => jump(m.re)) };
             return [
               newDay && <p className={`day ${fixing ? "dim" : ""}`} key={"day" + m.id}>{dayName(m.at, t)}</p>,
               isOpen && <WordCard key={"card" + m.id} piece={pieces?.[shownAt]} mine={m.mine} failed={failed} t={t} change={() => setPicked(pieces[shownAt])} />,
-              hasFile(m) ? <MediaBubble key={m.id} {...place} view={setViewing} />
-                : <Bubble key={m.id} {...place} me={me} fix={fixes.get(m.id)} pieces={isOpen ? pieces : null} at={shownAt} pick={setAt}
-                  open={isOpen} toggle={() => toggle(m)} fixing={fixing?.id === m.id} draft={draft} />,
+              <Line key={m.id} m={m} t={t} off={!!fixing} hold={(m, bubble) => setMenu({ m, bubble })} reply={answerTo} reactions={reactions.get(m.id)}>{isMedia(m)
+                ? <MediaBubble {...place} view={setViewing} />
+                : <Bubble {...place} me={me} fix={fixes.get(m.id)} pieces={isOpen ? pieces : null} at={shownAt} pick={i => setAt(pieces[i].start)}
+                  open={isOpen} toggle={() => toggle(m)} fixing={fixing?.id === m.id} draft={draft} />}</Line>,
               isOpen && canFix && !m.mine && !m.broken && <button key={"fix" + m.id} className="btn small fixit" onClick={() => startFix(m)}>{t.fix}</button>,
             ];
           })}
@@ -282,11 +375,12 @@ export default function Chat() {
         {far && <button className="icon glass down" onClick={() => down("smooth")} aria-label={t.latest}><Down /></button>}
         {fixing
           ? <FixTray m={fixing} fix={fixes.get(fixing.id)} draft={draft} setDraft={setDraft} done={() => setFixing(null)} t={t} name={me.peer.name} />
-          : <Composer t={t} photos={photos} setPhotos={setPhotos} />}
+          : <Composer t={t} photos={photos} setPhotos={setPhotos} stickers={stickers} reply={reply} setReply={setReply} quoted={quoteOf(reply, () => jump(reply.id))} box={box} />}
       </div>
       {settings && <Settings me={me} t={t} close={() => setSettings(false)} />}
+      {menu && <MessageMenu {...menu} mine={reactions.get(menu.m.id)?.mine} text={!menu.m.kind && inShort(menu.m, fixes.get(menu.m.id), t)} t={t} reply={() => answerTo(menu.m)} close={() => setMenu(null)} />}
       {viewing && <Viewer m={viewing} t={t} close={() => setViewing(null)} />}
-      {picked && <WordSheet piece={picked} own={own} t={t} close={() => setPicked(null)} />}
+      {picked && <WordSheet piece={picked} text={openText ?? ""} own={own} t={t} close={() => setPicked(null)} />}
     </div>
   );
 }

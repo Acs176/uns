@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Close } from "./parts.jsx";
 import { sendWord } from "./talk.js";
+import { asWritten, wordKey } from "./words.js";
 
 // A word of a message, to give it their own translation (or take theirs away). What's typed in Spanish is what gets
 // translated: the word as the dictionary has it ("quedar", which covers "quedamos"), or an expression.
-export default function WordSheet({ piece, own, t, close }) {
+export default function WordSheet({ piece, text, own, t, close }) {
   const sheet = useRef(), [es, setEs] = useState(piece.key), [de, setDe] = useState(piece.own || piece.lang === "de" ? piece.meaning ?? "" : "");
   useEffect(() => { sheet.current.showModal(); }, []);
-  const key = es.trim().toLowerCase().replace(/\s+/g, " ");
-  const save = e => { e.preventDefault(); if (key && de.trim()) sendWord(key, de.trim()); sheet.current.close(); };
+  const key = wordKey(es);
+  const save = e => { e.preventDefault(); if (key && de.trim()) sendWord(key, de.trim(), asWritten(text, piece, key, de.trim(), own)); sheet.current.close(); };
   return (
     <dialog ref={sheet} className="sheet" onClose={close} onClick={e => { if (e.target === sheet.current) sheet.current.close(); }}>
       <form onSubmit={save}>

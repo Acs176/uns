@@ -18,6 +18,21 @@ export async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+// Small, and with its transparency. A WebP or GIF that is small already stays as it is: it may move.
+const STICKER = 512, AS_IS = 1_500_000;
+export async function makeSticker(file) {
+  const url = URL.createObjectURL(file), img = new Image();
+  try {
+    await new Promise((done, fail) => { img.onload = done; img.onerror = fail; img.src = url; });
+    if (/^image\/(webp|gif)$/.test(file.type) && file.size <= AS_IS) return { bytes: new Uint8Array(await file.arrayBuffer()), type: file.type, w: img.naturalWidth, h: img.naturalHeight };
+    const by = Math.min(1, STICKER / Math.max(img.naturalWidth, img.naturalHeight)), canvas = document.createElement("canvas");
+    const w = canvas.width = Math.max(1, Math.round(img.naturalWidth * by)), h = canvas.height = Math.max(1, Math.round(img.naturalHeight * by));
+    canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+    const small = await new Promise(done => canvas.toBlob(done, "image/webp", .88)); // an iPhone makes a PNG of it
+    return { bytes: new Uint8Array(await small.arrayBuffer()), type: small.type, w, h };
+  } finally { URL.revokeObjectURL(url); }
+}
+
 export const BARS = 36, LIMIT = 600; // seconds: far below what the server takes
 // AAC first: Android and iPhone both play it
 const TYPES = ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus"];

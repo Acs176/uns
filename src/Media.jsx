@@ -38,6 +38,19 @@ export function PhotoBody({ m, t, view }) {
   );
 }
 
+export function StickerImage({ m }) { // in the panel
+  const box = useRef(), { url } = useFile(m, box);
+  return <span ref={box} className="art">{url && <img src={url} alt="" />}</span>;
+}
+export function StickerBody({ m, t }) {
+  const box = useRef(), { url, failed, retry } = useFile(m, box), by = 150 / Math.max(m.w, m.h);
+  return (
+    <div ref={box} className="art" style={{ width: m.w * by, height: m.h * by }}>
+      {url ? <img src={url} alt={t.sticker} /> : failed && <button type="button" onClick={retry}>{t.noFile}</button>}
+    </div>
+  );
+}
+
 export function Viewer({ m, t, close }) {
   const box = useRef(), { url } = useFile(m);
   useEffect(() => { box.current.showModal(); }, []);
@@ -86,7 +99,7 @@ export function AudioBody({ m, t }) {
 }
 
 // in place of the composer while recording: throw it away, or send it
-export function RecordTray({ t, done }) {
+export function RecordTray({ t, re, done }) {
   const [secs, setSecs] = useState(0), [levels, setLevels] = useState([]), [ready, setReady] = useState(false);
   const recorder = useRef(null);
   useEffect(() => {
@@ -103,8 +116,8 @@ export function RecordTray({ t, done }) {
     e.preventDefault();
     setReady(false); // a second tap doesn't send it twice
     const audio = await recorder.current.finish();
-    if (audio.bytes.length) await sendAudio(audio);
-    done();
+    if (audio.bytes.length) await sendAudio(audio, re);
+    done(null, true);
   };
   const live = [...Array(BARS - levels.length).fill(0), ...levels.map(l => Math.min(100, l * 400))];
   return (

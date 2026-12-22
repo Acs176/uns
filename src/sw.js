@@ -26,7 +26,7 @@ self.addEventListener("push", e => e.waitUntil((async () => {
     if (m.body && await get("preview") !== false) {
       const c = open(keys.key, m.body, aboutMessage(m.sender, m.id));
       const t = texts(me.lang);
-      body = c.kind === "fix" ? `${t.fixPush}: ${c.text}` : c.kind === "photo" ? t.photo : c.kind === "audio" ? t.audio : c.text;
+      body = c.kind === "fix" ? `${t.fixPush}: ${c.text}` : c.kind === "photo" ? t.photo : c.kind === "audio" ? t.audio : c.kind === "sticker" ? t.sticker : c.kind === "react" ? t.reactPush(c.emoji) : c.text;
     }
   } catch (err) { console.error("push", err); }
   await self.registration.showNotification(title, {

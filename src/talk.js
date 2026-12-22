@@ -92,11 +92,19 @@ export const wordsKept = () => setMe({ wordsKept: true });
 // Besides messages, the two of them send corrections (kind "fix") and words for their dictionary (kind "word", quiet: it
 // rings nothing). All go the same way, sealed, so the server can't tell them apart. The bytes of a photo or an audio go
 // before their message, on their own: when the message arrives, they are already there to fetch.
-export const send = text => post({ text });
+// "re" is the message they answer to, if any.
+export const send = (text, re) => post({ text, re });
 export const sendFix = (of, text) => post({ kind: "fix", of, text });
-export const sendWord = (es, de) => post({ kind: "word", es, de }, true);
-export const sendPhoto = ({ bytes, w, h }) => post({ kind: "photo", w, h }, false, bytes);
-export const sendAudio = ({ bytes, type, secs, peaks }) => post({ kind: "audio", type, secs, peaks }, false, bytes);
+export const sendWord = (es, de, as) => post({ kind: "word", es, de, as }, true);
+export const react = (of, emoji) => post({ kind: "react", of, emoji }, !emoji); // without emoji it is taken back
+export const sendPhoto = ({ bytes, w, h }, re) => post({ kind: "photo", w, h, re }, false, bytes);
+export const sendAudio = ({ bytes, type, secs, peaks }, re) => post({ kind: "audio", type, secs, peaks, re }, false, bytes);
+// A sticker goes up once, when one of them adds it (kind "stock", quiet); sending it only says which one ("file") and
+// who added it ("by").
+export const addSticker = ({ bytes, type, w, h }) => post({ kind: "stock", type, w, h }, true, bytes);
+export const removeSticker = of => post({ kind: "unstock", of }, true);
+export const sendSticker = ({ id, mine, type, w, h }, re) => post({ kind: "sticker", file: id, by: roleOf(mine), type, w, h, re });
+const roleOf = mine => mine ? keys.role : keys.role === "a" ? "b" : "a";
 async function post(content, quiet = false, file) {
   const m = { id: crypto.randomUUID(), mine: true, seq: null, at: Date.now(), ...quiet && { quiet }, ...content };
   if (file) await putFile(m.id, file);
@@ -113,7 +121,7 @@ async function flush() {
   try {
     for (let m; (m = state.messages.find(x => x.seq === null));) {
       const { id, mine, seq: _, quiet, ...content } = m;
-      const file = hasFile(m) && await getFile(id);
+      const file = carriesFile(m) && await getFile(id);
       if (file) await call(keys.token, `/files?id=${id}`, sealBytes(keys.key, file, aboutFile(keys.role, id)));
       const { seq } = await call(keys.token, "/messages", { id, body: seal(keys.key, content, aboutMessage(keys.role, id)), ...quiet && { quiet } });
       await putMessages([{ ...m, seq }]);
@@ -123,15 +131,16 @@ async function flush() {
   flushing = false;
 }
 
-// the photo or audio of a message: from the phone, or from the server the first time
-export const hasFile = m => m.kind === "photo" || m.kind === "audio";
+const carriesFile = m => m.kind === "photo" || m.kind === "audio" || m.kind === "stock";
+export const isMedia = m => m.kind === "photo" || m.kind === "audio" || m.kind === "sticker"; // a message with something to see or hear
+// the photo, audio or sticker of a message: from the phone, or from the server the first time
 export async function fileOf(m) {
-  let bytes = await getFile(m.id);
+  const id = m.file ?? m.id;
+  let bytes = await getFile(id);
   if (!bytes) {
-    const r = await call(keys.token, `/files?id=${m.id}`, undefined, { raw: true });
-    const sender = m.mine ? keys.role : keys.role === "a" ? "b" : "a";
-    bytes = openBytes(keys.key, new Uint8Array(await r.arrayBuffer()), aboutFile(sender, m.id));
-    await putFile(m.id, bytes);
+    const r = await call(keys.token, `/files?id=${encodeURIComponent(id)}`, undefined, { raw: true });
+    bytes = openBytes(keys.key, new Uint8Array(await r.arrayBuffer()), aboutFile(m.by ?? roleOf(m.mine), id));
+    await putFile(id, bytes);
   }
   return new Blob([bytes], { type: m.kind === "photo" ? "image/jpeg" : m.type });
 }
